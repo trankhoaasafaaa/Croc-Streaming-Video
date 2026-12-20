@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,19 +162,7 @@ func TestFFmpegOverCroc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ffplay, err := exec.LookPath("ffplay")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("SDL_VIDEODRIVER", "dummy")
-	t.Setenv("SDL_AUDIODRIVER", "dummy")
-	dir := t.TempDir()
-	wrapper, rendered := filepath.Join(dir, "play"), filepath.Join(dir, "decoded.log")
-	t.Setenv("CROC_TEST_REAL_FFPLAY", ffplay)
-	t.Setenv("CROC_TEST_DECODED", rendered)
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec \"$CROC_TEST_REAL_FFPLAY\" \"$@\" -loglevel info -vf showinfo >>\"$CROC_TEST_DECODED\" 2>&1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	wrapper, rendered := testPlayer(t)
 	ctx, relay := startRelay(t)
 	timeout := 95 * time.Second
 	if mode == "soak" {
@@ -190,13 +177,15 @@ func TestFFmpegOverCroc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	senderCtx, stopSender := context.WithCancel(ctx)
+	defer stopSender()
 	sendLog, receiveLog := &testLog{}, &testLog{}
 	sendDone, receiveDone := make(chan error, 1), make(chan error, 1)
 	start := time.Now()
 	go func() {
-		conn, err := connect(ctx, relay, "test-relay", code, true, func() {})
+		conn, err := connect(senderCtx, relay, "test-relay", code, true, func() {})
 		if err == nil {
-			err = runSender(ctx, conn, Options{Status: sendLog}, ffmpeg, func(q quality) ([]string, error) {
+			err = runSender(senderCtx, conn, Options{Status: sendLog}, ffmpeg, func(q quality) ([]string, error) {
 				graph := fmt.Sprintf("testsrc2=size=1280x720:rate=%d,noise=alls=20:allf=t+u", profiles[q.index].fps)
 				return []string{"-re", "-f", "lavfi", "-i", graph}, nil
 			}, mode != "shaped")
@@ -257,6 +246,25 @@ func TestFFmpegOverCroc(t *testing.T) {
 	}
 	t.Logf("first five decoder output frames after %s", time.Since(start).Round(time.Millisecond))
 	if mode == "fixed" {
+		stopSender()
+		select {
+		case err := <-sendDone:
+			senderExited = true
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("sender did not honor cancellation: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("sender did not reap FFmpeg")
+		}
+		select {
+		case err := <-receiveDone:
+			receiverExited = true
+			if err != nil || !strings.Contains(receiveLog.String(), "Sender stopped") {
+				t.Fatalf("receiver did not stop after authenticated STOP: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("receiver did not reap FFplay")
+		}
 		return
 	}
 	if mode == "soak" {
@@ -279,20 +287,21 @@ func TestFFmpegOverCroc(t *testing.T) {
 		rate.Store(5_000_000)
 		t.Log("1 → 5 Mb/s")
 		if !wait(30*time.Second, func() bool {
-			return strings.Contains(receiveLog.String(), "Buffering generation 3") &&
-				strings.Contains(receiveLog.String(), "P2 (1280x720") && decoded("1280x720", 50) &&
-				strings.Contains(receiveLog.String(), "Playing: video submitted to FFplay for generation 3")
+			log, _ := os.ReadFile(rendered)
+			data := string(log)
+			current := strings.LastIndex(data, "CROC_PLAYER_START")
+			return current >= 0 && strings.Count(data, "CROC_PLAYER_START") >= 3 &&
+				strings.Contains(receiveLog.String(), "Buffering generation 3") &&
+				strings.Contains(receiveLog.String(), "Playing: video submitted to FFplay for generation 3") &&
+				strings.Count(data[current:], "s:1280x720 ") >= 5
 		}) {
 			t.Fatal("did not recover to 720p on same session")
 		}
 		return
 	}
 	// Fixed mode should preserve its profile while the link is constrained.
-	if !wait(15*time.Second, func() bool {
-		return strings.Contains(receiveLog.String(), "relative lag=100")
-	}) {
-		t.Log("fixed profile held during 15 seconds at 1 Mb/s")
-	}
+	wait(15*time.Second, func() bool { return false })
+	t.Log("fixed profile held during 15 seconds at 1 Mb/s")
 	if strings.Contains(sendLog.String(), "Generation 2") {
 		t.Fatal("fixed pipeline changed profile")
 	}

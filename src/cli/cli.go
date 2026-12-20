@@ -63,6 +63,12 @@ func newApp() *cli.App {
 	app.UsageText = `croc [GLOBAL OPTIONS] [COMMAND] [COMMAND OPTIONS] [filename(s) or folder]
 
    USAGE EXAMPLES:
+   Share the primary Windows display:
+      croc stream send --relay host:9009
+
+   View a shared screen:
+      croc stream receive --relay host:9009
+
    Send a file:
       croc send file.txt
 
