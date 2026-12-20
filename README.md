@@ -1,43 +1,67 @@
-# Croc Adaptive Video
+# Croc Adaptive Screen Streaming
 
-Croc Adaptive Video tự chọn chất lượng video trước khi gửi. Với Croc gốc, người gửi chọn sẵn một tệp. Với bản của nhóm, người gửi cung cấp nhiều bản MP4 của cùng một video và đặt thời hạn dự kiến. Sau khi hai CLI xác thực, chương trình đo tốc độ truyền qua relay và chọn bản có độ phân giải cao nhất dự kiến kịp thời hạn và đạt ngưỡng chất lượng người nhận đặt. Chương trình gửi đúng một tệp MP4 đã chọn.
+Chia sẻ màn hình chính từ Windows 10/11 x64 sang một máy Windows qua relay Croc. Máy gửi dùng FFmpeg để chụp desktop bằng `gdigrab` và mã hóa H.264. Máy nhận mở FFplay và hiển thị trong khi máy gửi vẫn tiếp tục chia sẻ. Hai máy dùng cùng một phiên Croc khi chương trình điều chỉnh bitrate, FPS hoặc độ phân giải.
 
-Hai đầu gửi và nhận dùng CLI của dự án. Relay dùng cơ chế Croc sẵn có. Chế độ adaptive bật khi người gửi khai báo các cờ tương ứng. Lệnh gửi tệp thông thường vẫn dùng luồng Croc.
+## Chạy thử trên Windows
 
-## Demo trên một máy Linux hoặc Windows qua WSL
+Giải nén bản phát hành và mở PowerShell trong thư mục `windows-amd64`. Cài FFmpeg và FFplay riêng trên hai máy. Máy A chạy relay trong một cửa sổ PowerShell trên mạng LAN:
 
-Chuẩn bị Git, Go 1.27.3, Python 3.11 trở lên, FFmpeg có encoder `libx264` và FFprobe. Trên Windows, chạy các lệnh dưới đây trong terminal WSL. Lần build đầu có thể cần Internet để tải module Go.
-
-```bash
-git clone https://github.com/trankhoaasafaaa/Croc-Adaptive-Video.git
-cd Croc-Adaptive-Video
-bash scripts/adaptive-video/run-demo.sh
+```powershell
+.\croc-adaptive.exe relay --host 0.0.0.0 --ports 9009,9010
 ```
 
-Script tự build CLI, tạo ba bản của cùng một video 60 giây và chạy relay cùng hai CLI trên máy. Proxy cục bộ giới hạn băng thông ở ba mức. Cả ba lượt dùng deadline 20 giây.
+Máy A mở cửa sổ thứ hai để chia sẻ desktop:
 
-| Băng thông giới hạn | Bản dự kiến được chọn | Tệp nhận được |
-| --- | --- | --- |
-| 25 Mb/s | 1080p | `video-1080.mp4` |
-| 5 Mb/s | 360p | `video-360.mp4` |
-| 1,2 Mb/s | 144p | `video-144.mp4` |
+```powershell
+.\croc-adaptive.exe stream send --screen 1 --relay 127.0.0.1:9009
+```
 
-Khi trình bày, chỉ vào băng thông, chất lượng được chọn, ETA và thời gian nhận thực tế trên từng dòng kết quả. Mỗi lượt thành công nhận một tệp và xác minh SHA-256. Mở thư mục `received` trong đường dẫn in ở cuối chương trình để phát các tệp đã nhận. Đây là demo loopback có giới hạn băng thông, nên các số liệu minh họa quyết định trong điều kiện thử này.
+Máy B nhập IPv4 của máy A và sau đó nhập mã nhận từ cửa sổ máy A:
 
-## Cờ adaptive
+```powershell
+$relayHost = Read-Host 'IPv4 LAN cua may A'
+.\croc-adaptive.exe stream receive --relay "${relayHost}:9009"
+```
 
-| Cờ | Đặt ở đâu | Hành vi |
-| --- | --- | --- |
-| `--video-deadline 20s` | Sau `send` | Đặt ngân sách thời gian tính từ lúc bắt đầu probe. |
-| `--video-variant '360=video 360.mp4'` | Sau `send`, lặp 2–16 lần | Khai báo chiều cao và đường dẫn đến bản MP4 đã chuẩn bị. |
-| `--video-min-height 360` | Cờ global ở CLI nhận | Chỉ chấp nhận đề xuất từ 360p trở lên. Nếu có bản đạt ngưỡng nhưng tất cả dự kiến trễ, người nhận phải nhập `y` hoặc `yes` để tiếp tục. |
+Dùng Ctrl+C để dừng phiên. Đóng cửa sổ FFplay cũng dừng phiên. Mạng Internet dùng cùng hai lệnh với địa chỉ IPv4 hoặc tên miền của relay bên ngoài. [Cài FFmpeg, cấu hình firewall, chạy relay Internet và xử lý lỗi](docs/SCREEN_WINDOWS_SETUP.md).
 
-ETA dựa trên tốc độ đo ở đầu phiên. Nếu băng thông thay đổi trong lúc gửi, thời gian nhận thực tế có thể khác ETA. Chất lượng được chọn một lần trước khi truyền tệp.
+## Đường đi của video
 
-- [Thiết lập thủ công, video riêng và chạy qua LAN](docs/SETUP_GUIDE.md)
-- [Kiến trúc, probe và quy tắc chọn bản](docs/ARCHITECTURE.md)
-- [Kiểm thử và đối chứng với Croc gốc](docs/TESTING.md)
+```mermaid
+flowchart LR
+    A["Desktop → FFmpeg H.264"] --> B["Croc sender"]
+    B <--> C["Croc relay"]
+    C <--> D["Croc receiver"]
+    D --> E["FFplay"]
+```
 
-## Nguồn gốc và giấy phép
+Cơ chế rendezvous TCP của Croc ghép hai đầu. PAKE và xác nhận khóa chạy giữa hai CLI. Sau đó cả video và phản hồi được mã hóa đầu cuối bằng AES-GCM. Phiên dùng một kết nối TCP mỗi đầu tới relay, hai loại bản tin logic và hàng đợi có giới hạn. Receiver đo lượng byte video nhận được và phản hồi cho sender. Sender điều chỉnh cấu hình và khởi động một thế hệ H.264 mới tại điểm IDR. FFplay mở lại khi chuyển thế hệ nên người xem có thể thấy cửa sổ chớp hoặc tạm ngắt. [Kiến trúc, wire format, mô hình bảo mật và đánh đổi](docs/SCREEN_ARCHITECTURE.md).
 
-Dự án dựa trên Croc **v11.6.6**, commit `440ed73844fd02a8185e6e6d2d4cd772388587dc`. Xem [README upstream](README.upstream.md), [MIT License](LICENSE) và [thông báo bên thứ ba](THIRD_PARTY_NOTICES.md).
+## Build và kiểm thử
+
+Dùng Go 1.27.3. Trên Linux/WSL, từ thư mục gốc:
+
+```bash
+go test ./src/screenshare ./src/comm ./src/codephrase ./src/pakekey ./src/adaptivevideo ./src/croc
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o croc-adaptive.exe .
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o croc-adaptive .
+```
+
+Bản kiểm thử Linux sử dụng mã hóa và giải mã FFmpeg thật qua relay Croc trên loopback. Các mục cần hai máy Windows, gồm thu màn hình bằng `gdigrab`, FFplay trên desktop và độ trễ glass-to-glass, có quy trình xác nhận riêng. [Kết quả kiểm thử và các tiêu chí còn mở](docs/SCREEN_TESTING.md).
+
+## Tích hợp nhánh từ gói bàn giao
+
+`source/` có toàn bộ snapshot dự án. Để đưa lịch sử commit vào repo GitHub đã clone, dùng bundle kèm gói. Chạy từ checkout sạch của fork, thay đường dẫn bundle bằng đường dẫn thực tế:
+
+```bash
+git fetch /path/to/screen-streaming.bundle feat/live-screen-streaming
+git switch -c feat/live-screen-streaming FETCH_HEAD
+```
+
+Bundle tăng dần cần commit gốc `61dc1d3` đã có ở checkout. Nếu đã có nhánh trùng tên, có thể chọn tên nhánh cục bộ khác ở câu lệnh thứ hai.
+
+## Chế độ truyền tệp legacy
+
+`croc send` và nhận bằng mã Croc vẫn đi qua luồng truyền tệp hiện có. `send --video-deadline ... --video-variant ...` vẫn chọn một MP4 đã mã hóa sẵn, rồi truyền toàn bộ tệp. [Demo và cờ của chế độ adaptive MP4](docs/LEGACY_ADAPTIVE_VIDEO.md).
+
+Dự án dựa trên Croc v11.6.6. [README upstream](README.upstream.md) · [Giấy phép MIT](LICENSE) · [Thông báo bên thứ ba](THIRD_PARTY_NOTICES.md).
