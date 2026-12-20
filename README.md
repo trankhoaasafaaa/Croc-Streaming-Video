@@ -49,6 +49,17 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o croc-adaptive .
 
 Bản kiểm thử Linux sử dụng mã hóa và giải mã FFmpeg thật qua relay Croc trên loopback. Các mục cần hai máy Windows, gồm thu màn hình bằng `gdigrab`, FFplay trên desktop và độ trễ glass-to-glass, có quy trình xác nhận riêng. [Kết quả kiểm thử và các tiêu chí còn mở](docs/SCREEN_TESTING.md).
 
+## Tích hợp nhánh từ gói bàn giao
+
+`source/` có toàn bộ snapshot dự án. Để đưa lịch sử commit vào repo GitHub đã clone, dùng bundle kèm gói. Chạy từ checkout sạch của fork, thay đường dẫn bundle bằng đường dẫn thực tế:
+
+```bash
+git fetch /path/to/screen-streaming.bundle feat/live-screen-streaming
+git switch -c feat/live-screen-streaming FETCH_HEAD
+```
+
+Bundle tăng dần cần commit gốc `61dc1d3` đã có ở checkout. Nếu đã có nhánh trùng tên, có thể chọn tên nhánh cục bộ khác ở câu lệnh thứ hai.
+
 ## Chế độ truyền tệp legacy
 
 `croc send` và nhận bằng mã Croc vẫn đi qua luồng truyền tệp hiện có. `send --video-deadline ... --video-variant ...` vẫn chọn một MP4 đã mã hóa sẵn, rồi truyền toàn bộ tệp. [Demo và cờ của chế độ adaptive MP4](docs/LEGACY_ADAPTIVE_VIDEO.md).

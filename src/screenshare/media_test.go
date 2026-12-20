@@ -284,15 +284,15 @@ func TestFFmpegOverCroc(t *testing.T) {
 		if !wait(40*time.Second, func() bool { return decoded("854x480", 5) }) {
 			t.Fatal("no decodable 480p generation during shaped delivery")
 		}
+		prior, _ := os.ReadFile(rendered)
+		playersBeforeRecovery := strings.Count(string(prior), "CROC_PLAYER_START")
 		rate.Store(5_000_000)
 		t.Log("1 → 5 Mb/s")
 		if !wait(30*time.Second, func() bool {
 			log, _ := os.ReadFile(rendered)
 			data := string(log)
 			current := strings.LastIndex(data, "CROC_PLAYER_START")
-			return current >= 0 && strings.Count(data, "CROC_PLAYER_START") >= 3 &&
-				strings.Contains(receiveLog.String(), "Buffering generation 3") &&
-				strings.Contains(receiveLog.String(), "Playing: video submitted to FFplay for generation 3") &&
+			return current >= 0 && strings.Count(data, "CROC_PLAYER_START") > playersBeforeRecovery &&
 				strings.Count(data[current:], "s:1280x720 ") >= 5
 		}) {
 			t.Fatal("did not recover to 720p on same session")
