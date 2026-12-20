@@ -175,12 +175,21 @@ func generateWords(reader io.Reader, count int) (string, error) {
 // password. Only words from croc's embedded EFF list are accepted, which keeps
 // parsing unambiguous even though one list entry ("yo-yo") contains a hyphen.
 func ParseSSH(secret string) (SSHComponents, error) {
+	return parseInvitation(secret, sshRoomHashSuffix, "SSH")
+}
+
+// ParseScreen resolves a six-word invitation in a separate relay namespace.
+func ParseScreen(secret string) (SSHComponents, error) {
+	return parseInvitation(secret, "croc-screen-v1", "screen")
+}
+
+func parseInvitation(secret, suffix, mode string) (SSHComponents, error) {
 	words, ok := effWordSequence(secret, SSHCodeWordCount)
 	if !ok {
-		return SSHComponents{}, fmt.Errorf("invalid SSH code: expected %d EFF words", SSHCodeWordCount)
+		return SSHComponents{}, fmt.Errorf("invalid %s code: expected %d EFF words", mode, SSHCodeWordCount)
 	}
 	roomSelector := strings.Join(words[:sshCodeRoomWordCount], "-")
-	digest := sha256.Sum256([]byte(roomSelector + sshRoomHashSuffix))
+	digest := sha256.Sum256([]byte(roomSelector + suffix))
 	return SSHComponents{
 		RoomName:       hex.EncodeToString(digest[:]),
 		PAKEPassphrase: strings.Join(words[sshCodeRoomWordCount:], "-"),

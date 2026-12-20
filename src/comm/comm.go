@@ -240,15 +240,16 @@ func (c *Comm) readWithDeadline(readDeadline time.Time) (buf []byte, numBytes in
 }
 
 func (c *Comm) readWithDeadlineInto(dst []byte, readDeadline time.Time, maxMessageSize int) (buf []byte, numBytes int, bs []byte, err error) {
+	// Preserve legacy callers that rely on clearing stale write deadlines.
+	if err = c.connection.SetWriteDeadline(time.Time{}); err != nil {
+		return nil, 0, nil, fmt.Errorf("failed to clear write deadline: %w", err)
+	}
+	return c.readFrame(dst, readDeadline, maxMessageSize)
+}
+
+func (c *Comm) readFrame(dst []byte, readDeadline time.Time, maxMessageSize int) (buf []byte, numBytes int, bs []byte, err error) {
 	if maxMessageSize < 0 || uint64(maxMessageSize) > uint64(^uint32(0)) {
 		return nil, 0, nil, fmt.Errorf("invalid maximum message size %d", maxMessageSize)
-	}
-	// Clear stale connection deadlines before applying the deadline for this
-	// read. The previous ordering cleared the read deadline immediately after
-	// setting it, leaving header reads unbounded.
-	if err = c.connection.SetDeadline(time.Time{}); err != nil {
-		err = fmt.Errorf("failed to clear deadline: %w", err)
-		return
 	}
 	if err = c.connection.SetReadDeadline(readDeadline); err != nil {
 		err = fmt.Errorf("error setting read deadline: %w", err)
@@ -328,5 +329,12 @@ func (c *Comm) ReceiveWithDeadline(deadline time.Time) (b []byte, err error) {
 // bytes for the message body.
 func (c *Comm) ReceiveWithDeadlineLimit(deadline time.Time, maxSize int) (b []byte, err error) {
 	b, _, _, err = c.readWithDeadlineInto(nil, deadline, maxSize)
+	return
+}
+
+// ReceiveDuplex reads one bounded frame without touching the concurrent writer's deadline.
+// The caller owns the single reader and must close the connection on any framing error.
+func (c *Comm) ReceiveDuplex(deadline time.Time, maxSize int) (b []byte, err error) {
+	b, _, _, err = c.readFrame(nil, deadline, maxSize)
 	return
 }
