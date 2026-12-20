@@ -47,8 +47,18 @@ const (
 type packet struct {
 	kind       kind
 	generation uint32
+	seq        uint64
 	timestamp  uint64 // microseconds on the sender's session clock
 	payload    []byte
+}
+
+// streamLink is the session-facing interface. A later two-connection
+// implementation must preserve control/video ordering at generation barriers.
+type streamLink interface {
+	send(packet) error
+	read(time.Duration) (packet, error)
+	nextSequence() uint64
+	close()
 }
 
 type transport struct {
@@ -238,6 +248,12 @@ func (t *transport) negotiate(sender bool) error {
 	return errors.New("expected screen HELLO/START")
 }
 
+func (t *transport) nextSequence() uint64 {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	return t.sendSeq + 1
+}
+
 func (t *transport) close() { t.closeOnce.Do(t.conn.Close) }
 
 func (p packet) validate() error {
@@ -276,7 +292,7 @@ func (t *transport) send(p packet) error {
 	}
 	t.writeMu.Lock()
 	defer t.writeMu.Unlock()
-	if t.sendSeq >= 1<<32 {
+	if t.sendSeq >= (1<<32)-1 {
 		return errors.New("screen session record limit reached")
 	}
 	t.sendSeq++
@@ -320,13 +336,13 @@ func (t *transport) read(timeout time.Duration) (packet, error) {
 		return packet{}, errors.New("unsupported screen record version, channel or session")
 	}
 	seq := binary.BigEndian.Uint64(plain[28:36])
-	if seq != t.recvSeq+1 || seq > 1<<32 {
+	if seq != t.recvSeq+1 || seq >= 1<<32 {
 		return packet{}, errors.New("screen record out of sequence")
 	}
 	if uint32(len(plain)-headerSize) != binary.BigEndian.Uint32(plain[44:48]) {
 		return packet{}, errors.New("invalid screen record payload length")
 	}
-	p := packet{kind: kind(plain[5]), generation: binary.BigEndian.Uint32(plain[24:28]),
+	p := packet{kind: kind(plain[5]), generation: binary.BigEndian.Uint32(plain[24:28]), seq: seq,
 		timestamp: binary.BigEndian.Uint64(plain[36:44]), payload: plain[headerSize:]}
 	if err := p.validate(); err != nil {
 		return packet{}, err
